@@ -1,0 +1,5 @@
+# Nur nötig, wenn das Webverzeichnis nicht direkt auf public/ gelegt werden kann (Apache/LiteSpeed).
+Options -Indexes
+RewriteEngine On
+RewriteRule ^$ public/ [L]
+RewriteRule ^(?!public/)(.*)$ public/$1 [L]

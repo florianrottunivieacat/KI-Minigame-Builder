@@ -1,0 +1,128 @@
+# KI-Mini-Game-Workshops
+
+Schlankes PHP (8.1+) mit MySQL/MariaDB, ohne Framework und ohne Composer.
+Benötigte PHP-Erweiterungen: pdo_mysql, curl, openssl, mbstring, zip, zlib.
+
+## Installation ohne SSH (Webhosting)
+
+Nötig: PHP 8.1+, eine leere MySQL/MariaDB-Datenbank, Datei-Upload (FTP/SFTP/Dateimanager), HTTPS.
+
+1. `config.sample.php` nach `config.php` kopieren und ausfüllen (Datenbank, `base_url`, API-Zugänge,
+   `app_key`). Den `app_key` zusätzlich im Passwortmanager speichern.
+2. Alle Dateien hochladen (`tools/` und `bin/` sind nicht nötig). Versteckte `.htaccess`-Dateien mitnehmen.
+   Am besten das Webverzeichnis auf `public/` legen. Geht das nicht, den ganzen Ordner ins Webverzeichnis
+   laden; die `.htaccess` leitet dann auf `public/` um. `base_url` ist die Adresse ohne `/public`.
+3. `https://…/install.php` aufrufen: legt Tabellen und Admin an.
+4. **`install.php` vom Server löschen.**
+5. Admin → **Systemtest**: Datei-Schutz prüfen, Modelle abrufen, Probespiel erzeugen.
+
+Ein Dauerprozess ist nicht nötig: Solange eine Teamseite offen ist, stößt sie die Warteschlange an.
+Optional kann ein Cronjob die im Systemtest angezeigte Adresse jede Minute aufrufen.
+
+**Update:** neue Dateien hochladen (`config.php` behalten), `install.php` mit dem `app_key` ausführen, wieder löschen.
+**Wiederherstellen:** neue Datenbank, dieselbe `app_key`, in `install.php` unter „Backup einspielen“.
+**Backup:** nach jedem Workshop im Admin herunterladen.
+
+## Installation mit Serverzugang (optional)
+
+
+1. Datenbank anlegen und `schema.sql` importieren:
+   `mysql minigame < schema.sql`
+2. `config.sample.php` nach `config.php` kopieren und ausfüllen.
+3. Webserver-Wurzel auf `public/` legen. Nur dieser Ordner darf erreichbar sein.
+4. Admin anlegen: `php bin/create-admin.php mail@example.at`
+5. Worker dauerhaft starten: `php bin/worker.php`
+
+Ohne laufenden Worker bleiben alle Anfragen offen.
+
+### systemd (`/etc/systemd/system/minigame-worker.service`)
+
+```ini
+[Unit]
+Description=Minigame KI-Worker
+After=network-online.target mariadb.service
+
+[Service]
+User=www-data
+WorkingDirectory=/var/www/minigame
+ExecStart=/usr/bin/php bin/worker.php
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`systemctl enable --now minigame-worker`
+
+## Mehrere API-Zugänge
+
+Unter `ai.endpoints` in `config.php`. **Jede Session bekommt beim Beitritt fix einen Zugang und bleibt
+dort.** Zugeteilt wird so, dass die Sessions je Workshop im Verhältnis zu `weight` verteilt sind.
+Rate-Limit und Parallelität gelten je Zugang. Bei 401/402/403 pausiert ein Zugang 5 Minuten, bei 429
+eine Minute, nach drei Fehlern in Folge 2 Minuten. Wartende Anfragen scheitern nach `max_attempts`
+Versuchen. Automatisch wird keine Session verschoben. Ist ein Kontingent erschöpft, kann die Leitung
+im Admin einzelne oder alle Sessions umziehen; der Verlauf bleibt vollständig erhalten. Beide Zugänge
+brauchen das Workshop-Modell.
+
+Nach Änderungen an `config.php` den Worker neu starten.
+
+**Update von 0.2:** Worker anhalten, Backup, `mysql minigame < migrate-0.3.sql`, Dateien ersetzen,
+`config.php` um `ai.endpoints` ergänzen, Worker starten.
+
+## Export
+
+Im Admin je Workshop oder für alles als ZIP: `index.html` als Übersicht, je Chat `chat.html`,
+`chat.md`, `chat.json` und alle Spielversionen. Zugangscodes sind nicht enthalten.
+
+## Backup und Wiederherstellung
+
+Ein Backup enthält die ganze Datenbank, verschlüsselt mit dem `app_key`. **Den `app_key` getrennt
+sichern (z. B. im Passwortmanager). Ohne ihn ist das Backup wertlos.** `config.php` ist nicht enthalten.
+
+- Sofort: Knopf „Backup jetzt herunterladen“ im Admin.
+- Nächtlich per cron, als eigener Benutzer mit Schreibrecht auf den Backup-Ordner:
+
+```
+30 2 * * * cd /var/www/minigame && php bin/backup.php >/dev/null
+45 2 * * * rsync -a /var/www/minigame/backups/ backup@zweitserver:minigame/
+```
+
+Wiederherstellen in eine neue Datenbank:
+
+```bash
+mysql minigame < schema.sql
+php bin/restore.php backups/minigame-JJJJMMTT-HHMMSS.mgbak      # --force überschreibt Daten
+```
+
+Dabei den Worker anhalten.
+
+## Lokal testen ohne Uni-API
+
+In `config.php`: `base_url` = `http://127.0.0.1:8080`, `base_url` jedes Zugangs = `http://127.0.0.1:8099`,
+`client_id` und `client_secret` beliebig, aber nicht leer (je Zugang in `ai.endpoints`). Dann in drei Terminals (Linux/WSL):
+
+```bash
+PHP_CLI_SERVER_WORKERS=12 php -S 127.0.0.1:8099 tools/mock-api.php
+PHP_CLI_SERVER_WORKERS=8 php -S 127.0.0.1:8080 -t public
+php bin/worker.php
+```
+
+Admin: `http://127.0.0.1:8080/admin.php`
+
+## Sicherheit
+
+- KI-generiertes HTML wird nur mit `Content-Security-Policy: sandbox` ausgeliefert und läuft im
+  iframe ohne `allow-same-origin`. Ein Spiel kann den eigenen Rahmen aber auf eine andere Adresse
+  weiterleiten. Heruntergeladene Dateien laufen ohne diese Isolation.
+- Wiedereinstiegs-Links enthalten das Zugangstoken. Im Webserver-Log die Query-Strings für
+  `index.php` nicht protokollieren.
+- API-Zugangsdaten stehen nur in `config.php`.
+
+## Stand
+
+Fertig: Workshops, Zustimmungs-Checkbox, Beitritts- und Wiedereinstiegs-QR, Chat, Spielversionen,
+Warteschlange mit Rate-Limit, Chat sperren, Workshop pausieren, ZIP-Export, Backup und Wiederherstellung.
+
+Offen: Löschen, weitere Chats je Team,
+Live-Aktualisierung im Admin, Schutz gegen Login-Rateversuche über die Verzögerung hinaus.
