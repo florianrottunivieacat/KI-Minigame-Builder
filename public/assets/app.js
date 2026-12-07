@@ -13,6 +13,9 @@ document.querySelectorAll('[data-qr]').forEach(el => {
 document.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => document.getElementById(b.dataset.open).showModal()));
 document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => b.closest('dialog').close()));
 
+// Balkenbreite per Skript setzen: die Content-Security-Policy erlaubt keine Inline-Styles.
+document.querySelectorAll('[data-w]').forEach(el => { el.style.width = el.dataset.w + '%'; });
+
 const app = document.getElementById('app');
 if (app) {
   const $ = id => document.getElementById(id);
@@ -43,9 +46,15 @@ if (app) {
     }));
     log.scrollTop = log.scrollHeight;
     busy = state.messages.some(m => m.status === 'pending' || m.status === 'running');
+    const u = state.usage, fmt = n => n.toLocaleString('de-AT');
+    const left = u.max - u.used;
     const open = state.status === 'open';
-    $('send').disabled = busy || !open;
-    notice.textContent = open ? '' : 'Der Chat ist gerade pausiert oder beendet.';
+    $('usage').hidden = false;
+    $('bar').style.width = Math.min(100, Math.round(u.used / u.max * 100)) + '%';
+    $('usage').className = 'usage' + (left <= 0 ? ' full' : left <= Math.max(2, u.max * 0.2) ? ' low' : '');
+    $('usage-text').textContent = 'Anfragen: ' + u.used + ' von ' + u.max + ' · Verbrauch: ' + fmt(u.tokens_in + u.tokens_out) + ' Tokens (Eingabe ' + fmt(u.tokens_in) + ', Ausgabe ' + fmt(u.tokens_out) + ')';
+    $('send').disabled = busy || !open || left <= 0;
+    notice.textContent = !open ? 'Der Chat ist gerade pausiert oder beendet.' : left <= 0 ? 'Euer Anfragenlimit ist erreicht. Fragt eure Workshop-Leitung.' : '';
     select.replaceChildren(...state.versions.map(v => new Option('Version ' + v.version, v.id)));
     const newest = state.versions.length ? Number(state.versions.at(-1).id) : 0;
     if (newest && newest !== latest) { latest = newest; show(newest); }

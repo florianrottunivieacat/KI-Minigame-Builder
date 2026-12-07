@@ -5,6 +5,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/ai.php';
 require_once __DIR__ . '/endpoints.php';
+require_once __DIR__ . '/tai.php';
 
 /** Anfragen, deren Prozess abgebrochen wurde (z. B. Zeitlimit des Webservers), wieder einreihen. */
 function recover_stale(): void
@@ -40,7 +41,7 @@ function claim_jobs(): array
                 continue;
             }
             $jobs = q(
-                "SELECT m.id, m.chat_id, m.attempts, w.model, w.system_prompt
+                "SELECT m.id, m.chat_id, m.attempts, w.id AS workshop_id, w.model, w.system_prompt
                  FROM messages m JOIN chats c ON c.id=m.chat_id JOIN sessions s ON s.id=c.session_id
                  JOIN workshops w ON w.id=s.workshop_id
                  WHERE s.endpoint=? AND m.status='pending' AND m.next_attempt_at<=NOW() AND w.status='open' AND c.locked_at IS NULL
@@ -57,14 +58,17 @@ function claim_jobs(): array
     }
 }
 
-function job_request(array $job): CurlHandle
+/** Zweiter Wert: tai_id (oder null bei Rückfall). */
+function job_request(array $job): array
 {
+    $tai = tai_for_job($job);
     $history = q(
         "SELECT role, content FROM messages WHERE chat_id=? AND id<? AND status='done' ORDER BY id DESC LIMIT 20",
         [$job['chat_id'], $job['id']]
     )->fetchAll();
     $html = q('SELECT html FROM artifacts WHERE chat_id=? ORDER BY version DESC LIMIT 1', [$job['chat_id']])->fetchColumn();
-    return ai_request(endpoints()[$job['api']], $job['model'], build_messages($job, array_reverse($history), $html === false ? null : $html));
+    $messages = build_messages($job, array_reverse($history), $html === false ? null : $html, $tai === null);
+    return [ai_request(endpoints()[$job['api']], $job['model'], $messages, $tai), $tai];
 }
 
 /**
@@ -85,7 +89,8 @@ function run_queue(int $acceptSeconds, ?Closure $log = null): void
             $lastClaim = microtime(true);
             if ($accepting) {
                 foreach (claim_jobs() as $job) {
-                    $ch = job_request($job);
+                    [$ch, $tai] = job_request($job);
+                    $job['tai'] = $tai;
                     curl_multi_add_handle($multi, $ch);
                     $running[spl_object_id($ch)] = [$ch, $job];
                     $log("Start #{$job['id']} über {$job['api']}");
@@ -116,6 +121,10 @@ function run_queue(int $acceptSeconds, ?Closure $log = null): void
                 }
                 // Bei gesperrtem Zugang wartet die Anfrage, damit die Leitung die Session umziehen kann.
                 $r['retry'] = $r['retry'] || in_array($status, [401, 402, 403], true);
+                if ($status === 404 && !empty($job['tai'])) { // Tailored AI wurde bei der API gelöscht: neu anlegen lassen
+                    q('UPDATE workshop_ai SET tai_id=NULL, prompt_hash=\'\', last_error=NULL WHERE tai_id=?', [$job['tai']]);
+                    $r['retry'] = true;
+                }
             }
             finish_job($job, $r, $log);
         }
@@ -156,7 +165,7 @@ function finish_job(array $job, array $r, Closure $log): void
         q('INSERT INTO artifacts (chat_id, message_id, version, html) VALUES (?,?,?,?)', [$job['chat_id'], $id, $version, $html]);
     }
     db()->commit();
-    $log("Fertig #$id über $name ({$r['in']}/{$r['out']} Tokens)");
+    $log("Fertig #$id über $name ({$r['in']}/{$r['out']} Tokens" . (empty($job['tai']) ? ', ohne Tailored AI' : '') . ')');
 }
 
 /** Beantwortet die Anfrage sofort (wenn der Server das kann) und arbeitet danach weiter. */

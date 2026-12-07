@@ -126,3 +126,23 @@ Warteschlange mit Rate-Limit, Chat sperren, Workshop pausieren, ZIP-Export, Back
 
 Offen: Löschen, weitere Chats je Team,
 Live-Aktualisierung im Admin, Schutz gegen Login-Rateversuche über die Verzögerung hinaus.
+
+## Tailored AI (ab 0.5.0)
+
+Pro Workshop und API-Zugang legt die Plattform automatisch eine Tailored AI an (Name `GB-<Workshop-Nr>-<Titel>`).
+Ihr Systemprompt = feste Basisinstruktion (`BASE_PROMPT` in `src/ai.php`, Jugendschutz und Format) + Instruktion der Workshop-Leitung.
+Zusammen höchstens 2000 Zeichen, der Workshop-Editor zeigt das Limit an.
+
+- Beim Speichern eines Workshops wird angelegt oder per PUT aktualisiert. Vor jeder Anfrage prüft die Warteschlange den Hash und gleicht bei Bedarf ab.
+- Chats senden `tailoredAiId`. Schlägt Anlegen/Abgleich fehl (z. B. Berechtigung `USE_API_TAILORED_AI` fehlt), gilt 60 s lang der Rückfall: Regeln stehen in der ersten Nachricht.
+- Ist die TAI bei der API verschwunden (404), wird sie automatisch neu angelegt und die Anfrage wiederholt.
+- Admin > Workshop: Tabelle je Zugang, „Jetzt abgleichen“, „Tailored AIs löschen“. Systemtest: Tailored-AI-Test und „Verwaiste Tailored AIs löschen“.
+- Ausschalten: `'use_tailored_ai' => false` in `config.php`. Das Backup enthält die Tabelle `workshop_ai` nicht, die TAIs entstehen nach einer Wiederherstellung neu.
+- Update bestehender Installationen: `install.php` ausführen (legt `workshop_ai` an), neue Dateien hochladen.
+
+## Admin-Navigation und Verbrauchsanzeige (ab 0.6.0)
+
+- Feste Leiste oben: Workshops, Statistik, Systemtest, Sichern, Abmelden. Im Workshop Reiter: Übersicht, Einstellungen, KI und Zugänge, Statistik.
+- Budget ist das Anfragenlimit je Team („Anfragen je Team“ in den Workshop-Einstellungen). Tokens werden nur angezeigt, es gibt kein Token- oder Kostenbudget.
+- Team-Chat: Balken „Anfragen x von y“ mit Verbrauch in Tokens; wird gelb bei 20 % Rest, rot und gesperrt bei 0.
+- Admin: derselbe Balken je Team (Übersicht) und im Chat-Verlauf, dazu Tokens je Antwort.

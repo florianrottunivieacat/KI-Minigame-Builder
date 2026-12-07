@@ -12,3 +12,10 @@ CREATE TABLE endpoint_state (
   last_error VARCHAR(500) NULL,
   last_error_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 0.5: Tailored AI
+CREATE TABLE IF NOT EXISTS workshop_ai (
+  workshop_id INT UNSIGNED NOT NULL, endpoint VARCHAR(60) NOT NULL, tai_id VARCHAR(64) NULL,
+  prompt_hash CHAR(64) NOT NULL DEFAULT '', last_error VARCHAR(500) NULL, synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (workshop_id, endpoint), FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

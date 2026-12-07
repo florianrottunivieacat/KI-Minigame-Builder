@@ -25,6 +25,7 @@ return [
                 'weight'              => 1,
                 'max_parallel'        => 10,  // gleichzeitige Anfragen
                 'requests_per_minute' => 30,  // Rate-Limit dieses API-Clients
+                'credit'              => 100.0, // optional: Monatsguthaben dieses Zugangs in USD, die Statistik setzt es am 1. jeden Monats zurück
             ],
             'uai-2' => [
                 'base_url'            => 'https://api.example.com',
@@ -35,6 +36,7 @@ return [
                 'requests_per_minute' => 30,
             ],
         ],
+        'use_tailored_ai'    => true,  // je Workshop und Zugang eine Tailored AI; bei Fehlern automatischer Rückfall
         'max_output_tokens'  => 16000,
         'reasoning_effort'   => 'low', // nur für gpt-5* und o*-Modelle
         'timeout_seconds'    => 240,

@@ -99,7 +99,9 @@ if ($route === 'state') {
     q('UPDATE sessions SET last_seen_at=NOW() WHERE id=?', [$team['session_id']]);
     $messages = q('SELECT id, role, content, status FROM messages WHERE chat_id=? ORDER BY id', [$team['chat_id']])->fetchAll();
     $versions = q('SELECT id, version FROM artifacts WHERE chat_id=? ORDER BY version', [$team['chat_id']])->fetchAll();
+    $usage = q("SELECT COALESCE(SUM(role='user'),0) AS used, COALESCE(SUM(tokens_in),0) AS tin, COALESCE(SUM(tokens_out),0) AS tout FROM messages WHERE chat_id=?", [$team['chat_id']])->fetch();
     json_out([
+        'usage' => ['used' => (int) $usage['used'], 'max' => (int) $team['max_messages'], 'tokens_in' => (int) $usage['tin'], 'tokens_out' => (int) $usage['tout']],
         'messages' => $messages, 'versions' => $versions,
         'status' => $team['locked_at'] ? 'locked' : $team['status'],
     ]);
@@ -164,7 +166,7 @@ page($team['title'], '<div id="app" data-csrf="' . csrf_for($team['token']) . '"
     . '<button type="button" data-open="resume">Wiedereinstieg</button></header>'
     . '<nav class="tabs"><button type="button" data-tab="chat" class="active">Chat</button><button type="button" data-tab="game">Spiel</button></nav>'
     . '<div class="split" data-view="chat"><section class="chat"><div class="task">' . nl2br(e($team['task_text'])) . '</div>'
-    . '<div id="log" aria-live="polite"></div><p id="notice" class="error"></p>'
+    . '<div id="log" aria-live="polite"></div><div id="usage" class="usage" hidden><div class="bar"><span id="bar"></span></div><small id="usage-text"></small></div><p id="notice" class="error"></p>'
     . '<form id="form"><textarea id="text" rows="3" maxlength="2000" placeholder="Beschreibt eure Spielidee …"></textarea><button id="send">Senden</button></form></section>'
     . '<section class="game"><div class="toolbar"><select id="version" aria-label="Version"></select>'
     . '<button type="button" id="restart">Neustart</button><button type="button" id="full">Vollbild</button>'

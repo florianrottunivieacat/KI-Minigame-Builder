@@ -31,6 +31,11 @@ header span { margin-right: auto; opacity: .7; }
 .msg.failed { color: #a32020; }
 @keyframes pulse { 50% { opacity: .4; } }
 #notice { margin: 0; }
+.usage small { display: block; opacity: .75; }
+.bar { height: .55rem; background: #dfe5ea; border-radius: 99px; overflow: hidden; margin-bottom: .2rem; }
+.bar span { display: block; height: 100%; width: 0; background: #2f8f4e; transition: width .4s; }
+.usage.low .bar span { background: #d98c00; }
+.usage.full .bar span { background: #a32020; }
 #form { display: flex; gap: .5rem; align-items: end; }
 #form textarea { flex: 1; resize: none; }
 .toolbar { display: flex; flex-wrap: wrap; gap: .4rem; }
@@ -44,3 +49,19 @@ iframe { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: 10p
   .chat { border: 0; }
   .split[data-view=chat] .game, .split[data-view=game] .chat { display: none; }
 }
+
+.admin-nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: center; padding: .6rem 1rem; background: #17202a; color: #fff; }
+.admin-nav strong { margin-right: auto; }
+.admin-nav a { color: #cfd8e1; text-decoration: none; padding: .3rem .6rem; border-radius: 8px; }
+.admin-nav a.on { background: var(--accent); color: #fff; }
+.admin-nav form { margin: 0; }
+button.link { background: none; color: #cfd8e1; padding: .3rem .6rem; }
+.crumbs { margin: 0 0 .3rem; font-size: .9rem; opacity: .75; }
+.tabbar { display: flex; flex-wrap: wrap; gap: .4rem; border-bottom: 1px solid var(--line); margin: .5rem 0 1rem; }
+.tabbar a { padding: .5rem .9rem; text-decoration: none; color: #17202a; border-radius: 8px 8px 0 0; }
+.tabbar a.on { background: var(--accent); color: #fff; }
+.status { display: inline-block; padding: .1rem .6rem; border-radius: 99px; background: #e5e9ed; font-size: .85rem; margin: 0; }
+.status-open { background: #d6efdd; } .status-paused { background: #fbe9c4; } .status-closed { background: #e5e9ed; }
+form.inline { margin: 1rem 0; }
+td .usage { min-width: 14rem; }
+@media (max-width: 800px) { .card.wide { margin: 1rem .5rem; padding: 1rem; overflow-x: auto; } }

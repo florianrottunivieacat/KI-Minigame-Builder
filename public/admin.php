@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/../src/bootstrap.php';
 require __DIR__ . '/../src/endpoints.php';
+require __DIR__ . '/../src/tai.php';
 security_headers();
 session_name('mg_admin');
 session_set_cookie_params(['httponly' => true, 'samesite' => 'Strict', 'secure' => str_starts_with(config('base_url'), 'https://'), 'path' => '/']);
@@ -36,14 +37,52 @@ if (empty($_SESSION['admin'])) {
 const STATUS = ['open' => 'offen', 'paused' => 'pausiert', 'closed' => 'beendet'];
 
 
-function layout(string $title, string $body): void
+function layout(string $title, string $body, string $crumbs = ''): void
 {
-    page($title, '<main class="card wide"><p><a href="admin.php">Workshops</a></p><h1>' . e($title) . '</h1>' . $body . '</main>', true);
+    global $action, $csrf;
+    $items = ['' => 'Workshops', 'stats' => 'Statistik', 'check' => 'Systemtest', 'safe' => 'Sichern'];
+    $section = in_array($action, ['workshop', 'edit', 'chat'], true) ? '' : $action;
+    $nav = '';
+    foreach ($items as $key => $label) {
+        $nav .= '<a href="admin.php' . ($key === '' ? '' : '?a=' . $key) . '"' . ($section === $key ? ' class="on" aria-current="page"' : '') . '>' . $label . '</a>';
+    }
+    page($title, '<nav class="admin-nav"><strong>Mini-Game Admin</strong>' . $nav
+        . '<form method="post" action="admin.php?a=logout">' . $csrf . '<button class="link">Abmelden</button></form></nav>'
+        . '<main class="card wide">' . ($crumbs !== '' ? '<p class="crumbs">' . $crumbs . '</p>' : '') . '<h1>' . e($title) . '</h1>' . $body . '</main>', true);
+}
+
+/** Reiter innerhalb eines Workshops. */
+function workshop_tabs(int $id, string $active): string
+{
+    $tabs = ['overview' => ['Übersicht', 'admin.php?a=workshop&id=%d'], 'edit' => ['Einstellungen', 'admin.php?a=edit&id=%d'],
+        'ai' => ['KI und Zugänge', 'admin.php?a=workshop&tab=ai&id=%d'], 'stats' => ['Statistik', 'admin.php?a=stats&id=%d']];
+    $out = '<div class="tabbar">';
+    foreach ($tabs as $key => [$label, $href]) {
+        $out .= '<a href="' . sprintf($href, $id) . '"' . ($key === $active ? ' class="on" aria-current="page"' : '') . '>' . $label . '</a>';
+    }
+    return $out . '</div>';
+}
+
+/** Balken für das Anfragenbudget, dazu die Tokens nur zur Anzeige. */
+function usage_bar(int $used, int $max, int $in, int $out): string
+{
+    $pct = $max > 0 ? min(100, (int) round($used / $max * 100)) : 0;
+    $cls = $used >= $max ? ' full' : ($max - $used <= max(2, $max * 0.2) ? ' low' : '');
+    $f = fn (int $n) => number_format($n, 0, ',', '.');
+    return '<div class="usage' . $cls . '"><div class="bar"><span data-w="' . $pct . '"></span></div><small>Anfragen: ' . $used . ' von ' . $max . ' · Verbrauch: '
+        . $f($in + $out) . ' Tokens (Eingabe ' . $f($in) . ', Ausgabe ' . $f($out) . ')</small></div>';
 }
 
 if ($action === 'logout' && $isPost) {
     session_destroy();
     redirect('admin.php');
+}
+
+if ($action === 'stats') {
+    require __DIR__ . '/../src/stats.php';
+    $title = $id ? (q('SELECT title FROM workshops WHERE id=?', [$id])->fetchColumn() ?: fail(404, 'Workshop nicht gefunden.')) : '';
+    layout($id ? (string) $title : 'Statistik', ($id ? workshop_tabs($id, 'stats') : '') . stats_page($id ?: null), $id ? '<a href="admin.php">Workshops</a> › Statistik' : '');
+    exit;
 }
 
 if ($action === 'check') {
@@ -96,6 +135,8 @@ if ($action === 'edit') {
         $hours = (int) post('join_hours');
         if ($w['title'] === '' || $w['model'] === '' || $w['consent_text'] === '') {
             $error = '<p class="error">Titel, Modell und Zustimmungstext sind Pflicht.</p>';
+        } elseif (tai_enabled() && mb_strlen($w['system_prompt']) > prompt_budget()) {
+            $error = '<p class="error">Die Instruktion ist ' . mb_strlen($w['system_prompt']) . ' Zeichen lang, erlaubt sind ' . prompt_budget() . ' (Rest der 2000 Zeichen belegt die feste Basisinstruktion).</p>';
         } else {
             $values = [$w['title'], $w['system_prompt'], $w['task_text'], $w['consent_text'], $w['model'], $w['status'], $w['max_sessions'], $w['max_messages']];
             if ($id) {
@@ -109,6 +150,9 @@ if ($action === 'edit') {
             if ($hours > 0) {
                 q('UPDATE workshops SET join_expires_at=NOW() + INTERVAL ? HOUR WHERE id=?', [min($hours, 720), $id]);
             }
+            if (tai_enabled()) {
+                tai_sync_workshop(q('SELECT id, title, system_prompt FROM workshops WHERE id=?', [$id])->fetch());
+            }
             redirect('admin.php?a=workshop&id=' . $id);
         }
     }
@@ -118,13 +162,14 @@ if ($action === 'edit') {
     foreach (STATUS as $key => $label) {
         $options .= "<option value=\"$key\"" . ($w['status'] === $key ? ' selected' : '') . ">$label</option>";
     }
-    layout($id ? 'Workshop bearbeiten' : 'Neuer Workshop', $error . '<form method="post">' . $csrf
+    layout($id ? $w['title'] : 'Neuer Workshop', ($id ? workshop_tabs($id, 'edit') : '') . $error . '<form method="post">' . $csrf
         . $input('Titel', 'title') . $area('Arbeitsauftrag (sehen die Teams)', 'task_text', 3)
-        . $area('Instruktionen für die KI', 'system_prompt', 6) . $area('Zustimmungstext (Pflicht-Checkbox)', 'consent_text', 8)
+        . $area('Instruktionen für die KI (max. ' . (tai_enabled() ? prompt_budget() : 8000) . ' Zeichen, davor steht die feste Basisinstruktion)', 'system_prompt', 6) . $area('Zustimmungstext (Pflicht-Checkbox)', 'consent_text', 8)
         . $input('Modell', 'model') . "<label>Status<select name=\"status\">$options</select></label>"
-        . $input('Maximale Teams', 'max_sessions', 'number') . $input('Nachrichten je Team', 'max_messages', 'number')
+        . $input('Maximale Teams', 'max_sessions', 'number') . $input('Anfragen je Team (Budget; Tokens werden nur angezeigt)', 'max_messages', 'number')
         . '<label>Beitritts-QR gültig für weitere Stunden (leer = unverändert, neu: 8)<input type="number" name="join_hours" min="1" max="720"></label>'
-        . '<button>Speichern</button></form>');
+        . '<button>Speichern</button></form>'
+        . '<details><summary>Feste Basisinstruktion (' . mb_strlen(BASE_PROMPT) . ' Zeichen)</summary><p>' . nl2br(e(BASE_PROMPT)) . '</p></details>');
     exit;
 }
 
@@ -139,6 +184,15 @@ if ($action === 'workshop') {
         }
         redirect('admin.php?a=workshop&id=' . $id);
     }
+    if ($isPost && post('tai') === 'sync') {
+        tai_sync_workshop($w, true);
+        redirect('admin.php?a=workshop&id=' . $id);
+    }
+    if ($isPost && post('tai') === 'delete') {
+        [$n, $errors] = tai_delete_workshop($id);
+        $_SESSION['flash'] = "$n Tailored AI gelöscht." . ($errors ? ' Fehler: ' . implode('; ', $errors) : '');
+        redirect('admin.php?a=workshop&id=' . $id);
+    }
     if ($isPost && isset(STATUS[post('status')])) {
         q('UPDATE workshops SET status=? WHERE id=?', [post('status'), $id]);
         redirect('admin.php?a=workshop&id=' . $id);
@@ -151,7 +205,8 @@ if ($action === 'workshop') {
     $sessions = q(
         "SELECT s.*, c.id AS chat_id, c.locked_at,
            (SELECT COUNT(*) FROM messages m WHERE m.chat_id=c.id AND m.role='user') AS msgs,
-           (SELECT COALESCE(SUM(tokens_in+tokens_out),0) FROM messages m WHERE m.chat_id=c.id) AS tokens
+           (SELECT COALESCE(SUM(tokens_in),0) FROM messages m WHERE m.chat_id=c.id) AS tin,
+           (SELECT COALESCE(SUM(tokens_out),0) FROM messages m WHERE m.chat_id=c.id) AS tout
          FROM sessions s JOIN chats c ON c.session_id=s.id WHERE s.workshop_id=? ORDER BY s.id", [$id]
     )->fetchAll();
     foreach ($sessions as $s) {
@@ -163,7 +218,7 @@ if ($action === 'workshop') {
         }
         $mover = '<form method="post">' . $csrf . '<input type="hidden" name="move" value="' . (int) $s['id'] . '"><select name="target" aria-label="API-Zugang">' . $choices . '</select> <button>Umziehen</button></form>';
         $rows .= '<tr><td><a href="admin.php?a=chat&id=' . (int) $s['chat_id'] . '">' . e($s['nickname']) . '</a>' . ($s['locked_at'] ? ' (gesperrt)' : '') . '</td>'
-            . '<td>' . (int) $s['msgs'] . '</td><td>' . (int) $s['tokens'] . '</td><td>' . e($s['last_seen_at']) . '</td><td>' . $mover . '</td>'
+            . '<td>' . usage_bar((int) $s['msgs'], (int) $w['max_messages'], (int) $s['tin'], (int) $s['tout']) . '</td><td>' . e($s['last_seen_at']) . '</td><td>' . $mover . '</td>'
             . "<td><button type=\"button\" data-open=\"$dialog\">QR</button><dialog id=\"$dialog\"><h2>" . e($s['nickname']) . '</h2><div data-qr="' . e($link) . '"></div><p class="url">' . e($link) . '</p><button type="button" data-close>Schließen</button></dialog></td></tr>';
     }
     $usage = [];
@@ -195,12 +250,36 @@ if ($action === 'workshop') {
         }
         $apiRows .= '<tr><td>' . e((string) $name) . '</td><td>' . (int) ($sessionCount[$name] ?? 0) . '</td><td>' . (int) $u['ok'] . '</td><td>' . (int) $u['t_in'] . '</td><td>' . (int) $u['t_out'] . '</td><td>' . $info . $moveAll . '</td></tr>';
     }
+    $taiRows = '';
+    $taiInfo = array_column(q('SELECT * FROM workshop_ai WHERE workshop_id=?', [$id])->fetchAll(), null, 'endpoint');
+    $currentHash = hash('sha256', full_prompt((string) $w['system_prompt']) . "\n" . tai_name($w));
+    foreach ($apiNames as $n) {
+        $t = $taiInfo[$n] ?? null;
+        $state = !$t ? 'noch nicht angelegt' : ($t['last_error'] !== null ? '<span class="error">Fehler: ' . e(mb_substr($t['last_error'], 0, 200)) . '</span>'
+            : ($t['prompt_hash'] === $currentHash ? '✅ synchron' : 'veraltet (wird beim nächsten Einsatz abgeglichen)'));
+        $taiRows .= '<tr><td>' . e($n) . '</td><td>' . e((string) ($t['tai_id'] ?? '–')) . '</td><td>' . $state . '</td><td>' . e((string) ($t['synced_at'] ?? '')) . '</td></tr>';
+    }
+    $flash = isset($_SESSION['flash']) ? '<p>' . e((string) $_SESSION['flash']) . '</p>' : '';
+    unset($_SESSION['flash']);
+    $taiSection = '<h2>Tailored AI</h2>' . $flash . (tai_enabled()
+        ? '<p>Je Zugang eine eigene Tailored AI mit Basisinstruktion und eurer Instruktion (' . mb_strlen(full_prompt((string) $w['system_prompt'])) . ' von ' . TAI_MAX_PROMPT . ' Zeichen). Ohne Tailored AI nutzt die Plattform automatisch den Rückfall (Regeln in der ersten Nachricht).</p>'
+          . '<table><tr><th>Zugang</th><th>ID</th><th>Zustand</th><th>Zuletzt</th></tr>' . $taiRows . '</table>'
+          . '<form method="post">' . $csrf . '<button name="tai" value="sync">Jetzt abgleichen</button> <button name="tai" value="delete">Tailored AIs löschen</button></form>'
+        : '<p>Ausgeschaltet (<code>use_tailored_ai</code> in config.php).</p>');
     $join = url('/index.php?r=join&t=' . $w['join_token']);
-    layout($w['title'], '<form method="post">' . $csrf . 'Status: ' . $buttons . '</form><p><a href="admin.php?a=edit&id=' . $id . '">Bearbeiten</a></p>'
-        . '<form method="post" action="admin.php?a=export&id=' . $id . '">' . $csrf . '<button>Workshop exportieren (ZIP)</button></form>'
+    $tab = ($_GET['tab'] ?? '') === 'ai' ? 'ai' : 'overview';
+    $head = '<p class="status status-' . e($w['status']) . '">' . STATUS[$w['status']] . '</p>' . workshop_tabs($id, $tab);
+    if ($tab === 'ai') {
+        layout($w['title'], $head . $taiSection
+            . '<h2>API-Zugänge</h2><table><tr><th>Zugang</th><th>Sessions</th><th>Antworten</th><th>Tokens Eingabe</th><th>Tokens Ausgabe</th><th>Zustand</th></tr>' . $apiRows . '</table>',
+            '<a href="admin.php">Workshops</a> › KI und Zugänge');
+        exit;
+    }
+    layout($w['title'], $head . '<form method="post" class="inline">' . $csrf . 'Status: ' . $buttons . '</form>'
         . '<h2>Beitritt für neue Teams</h2><p>Gültig bis ' . e($w['join_expires_at']) . ', nur bei Status „offen“.</p><div data-qr="' . e($join) . '"></div><p class="url">' . e($join) . '</p>'
-        . '<h2>API-Zugänge</h2><table><tr><th>Zugang</th><th>Sessions</th><th>Antworten</th><th>Tokens Eingabe</th><th>Tokens Ausgabe</th><th>Zustand</th></tr>' . $apiRows . '</table>'
-        . '<h2>Teams</h2><table><tr><th>Team</th><th>Nachrichten</th><th>Tokens</th><th>Zuletzt aktiv</th><th>API-Zugang</th><th>Wiedereinstieg</th></tr>' . $rows . '</table>');
+        . '<h2>Teams</h2><table><tr><th>Team</th><th>Anfragen und Verbrauch</th><th>Zuletzt aktiv</th><th>API-Zugang</th><th>Wiedereinstieg</th></tr>' . $rows . '</table>'
+        . '<form method="post" action="admin.php?a=export&id=' . $id . '">' . $csrf . '<button>Workshop exportieren (ZIP)</button></form>',
+        '<a href="admin.php">Workshops</a> › Übersicht');
     exit;
 }
 
@@ -219,26 +298,34 @@ if ($action === 'chat') {
         q('UPDATE chats SET locked_at=IF(locked_at IS NULL, NOW(), NULL) WHERE id=?', [$id]);
         redirect('admin.php?a=chat&id=' . $id);
     }
-    $out = '<p><a href="admin.php?a=workshop&id=' . (int) $c['workshop_id'] . '">Zurück zum Workshop</a></p>'
-        . '<form method="post">' . $csrf . '<button>' . ($c['locked_at'] ? 'Chat entsperren' : 'Chat sperren') . '</button></form>'
+    $wTitle = (string) q('SELECT title FROM workshops WHERE id=?', [$c['workshop_id']])->fetchColumn();
+    $crumbs = '<a href="admin.php">Workshops</a> › <a href="admin.php?a=workshop&id=' . (int) $c['workshop_id'] . '">' . e($wTitle) . '</a> › ' . e($c['nickname']);
+    $out = '<form method="post">' . $csrf . '<button>' . ($c['locked_at'] ? 'Chat entsperren' : 'Chat sperren') . '</button></form>'
         . '<details><summary>Zugestimmt am ' . e($c['consent_accepted_at']) . '</summary><p>' . nl2br(e($c['consent_text_snapshot'])) . '</p></details><h2>Spielversionen</h2><p>';
     foreach (q('SELECT id, version FROM artifacts WHERE chat_id=? ORDER BY version', [$id]) as $a) {
         $out .= '<a href="admin.php?a=artifact&id=' . (int) $a['id'] . '" target="_blank" rel="noopener">Version ' . (int) $a['version'] . '</a> ';
     }
-    $out .= '</p><h2>Verlauf</h2><table>';
-    foreach (q('SELECT * FROM messages WHERE chat_id=? ORDER BY id', [$id]) as $m) {
+    $msgs = q('SELECT * FROM messages WHERE chat_id=? ORDER BY id', [$id])->fetchAll();
+    $maxMsg = (int) q('SELECT max_messages FROM workshops WHERE id=?', [$c['workshop_id']])->fetchColumn();
+    $out .= '</p><h2>Verlauf</h2>' . usage_bar(count(array_filter($msgs, fn ($m) => $m['role'] === 'user')), $maxMsg, (int) array_sum(array_column($msgs, 'tokens_in')), (int) array_sum(array_column($msgs, 'tokens_out'))) . '<table>';
+    foreach ($msgs as $m) {
+        $tok = $m['role'] === 'assistant' && $m['status'] === 'done' ? '<br><small>' . number_format((int) $m['tokens_in'], 0, ',', '.') . ' Tokens Eingabe · ' . number_format((int) $m['tokens_out'], 0, ',', '.') . ' Ausgabe · ' . e((string) $m['endpoint']) . '</small>' : '';
         $out .= '<tr><th>' . ($m['role'] === 'user' ? 'Team' : 'KI') . '</th><td>' . nl2br(e($m['content']))
-            . ($m['status'] !== 'done' ? ' <em>(' . e($m['status']) . ')</em>' : '') . ($m['error'] ? '<p class="error">' . e($m['error']) . '</p>' : '') . '</td></tr>';
+            . ($m['status'] !== 'done' ? ' <em>(' . e($m['status']) . ')</em>' : '') . ($m['error'] ? '<p class="error">' . e($m['error']) . '</p>' : '') . $tok . '</td></tr>';
     }
-    layout($c['nickname'], $out . '</table>');
+    layout($c['nickname'], $out . '</table>', $crumbs);
+    exit;
+}
+
+if ($action === 'safe') {
+    layout('Sichern', '<p>Export und Backup enthalten alle Workshops, Chats und Spiele.</p>'
+        . '<form method="post" action="admin.php?a=export">' . $csrf . '<button>Alles exportieren (ZIP)</button></form><p></p>'
+        . '<form method="post" action="admin.php?a=backup">' . $csrf . '<button>Backup jetzt herunterladen</button></form>');
     exit;
 }
 
 $rows = '';
-foreach (q('SELECT id, title, status FROM workshops ORDER BY id DESC') as $w) {
-    $rows .= '<tr><td><a href="admin.php?a=workshop&id=' . (int) $w['id'] . '">' . e($w['title']) . '</a></td><td>' . STATUS[$w['status']] . '</td></tr>';
+foreach (q('SELECT w.id, w.title, w.status, (SELECT COUNT(*) FROM sessions s WHERE s.workshop_id=w.id) AS teams FROM workshops w ORDER BY w.id DESC') as $w) {
+    $rows .= '<tr><td><a href="admin.php?a=workshop&id=' . (int) $w['id'] . '">' . e($w['title']) . '</a></td><td><span class="status status-' . e($w['status']) . '">' . STATUS[$w['status']] . '</span></td><td>' . (int) $w['teams'] . '</td></tr>';
 }
-layout('Workshops', '<p><a class="button" href="admin.php?a=edit">Neuer Workshop</a> <a href="admin.php?a=check">Systemtest</a></p><table><tr><th>Titel</th><th>Status</th></tr>' . $rows
-    . '</table><h2>Sichern</h2><form method="post" action="admin.php?a=export">' . $csrf . '<button>Alles exportieren (ZIP)</button></form>'
-    . '<p></p><form method="post" action="admin.php?a=backup">' . $csrf . '<button>Backup jetzt herunterladen</button></form><p></p>'
-    . '<form method="post" action="admin.php?a=logout">' . $csrf . '<button>Abmelden</button></form>');
+layout('Workshops', '<p><a class="button" href="admin.php?a=edit">Neuer Workshop</a></p><table><tr><th>Titel</th><th>Status</th><th>Teams</th></tr>' . $rows . '</table>');
