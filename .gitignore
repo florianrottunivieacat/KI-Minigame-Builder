@@ -1,2 +1,12 @@
 config.php
 backups/
+*.mgbak
+*.zip
+*.log
+.env
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+vendor/
+node_modules/

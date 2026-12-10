@@ -1,9 +1,11 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 declare(strict_types=1);
 
 // Format: eine Zeile je Block, jeweils komprimiert und mit app_key verschlüsselt (AES-256-GCM).
 // Reihenfolge = Fremdschlüssel-Reihenfolge.
-const BACKUP_TABLES = ['users', 'workshops', 'sessions', 'chats', 'messages', 'artifacts'];
+const BACKUP_TABLES = ['users', 'workshops', 'sessions', 'chats', 'messages', 'artifacts', 'settings'];
 
 /** @param resource $out */
 function write_backup($out): void
@@ -20,7 +22,7 @@ function write_backup($out): void
     $total = 0;
     foreach (BACKUP_TABLES as $table) {
         $rows = [];
-        foreach (q("SELECT * FROM $table ORDER BY id") as $row) {
+        foreach (q("SELECT * FROM $table ORDER BY " . ($table === 'settings' ? 'k' : 'id')) as $row) {
             $rows[] = $row;
             if (count($rows) === 50) {
                 $block(['type' => 'rows', 'table' => $table, 'rows' => $rows]);
@@ -80,11 +82,12 @@ function restore_backup(string $file, bool $overwrite): int
             }
         } else {
             foreach (BACKUP_TABLES as $table) {
-                if ($table !== 'users' && q("SELECT 1 FROM $table LIMIT 1")->fetch()) {
+                if (!in_array($table, ['users', 'settings'], true) && q("SELECT 1 FROM $table LIMIT 1")->fetch()) {
                     throw new RuntimeException("Tabelle $table ist nicht leer (--force überschreibt)");
                 }
             }
             q('DELETE FROM users');
+            q('DELETE FROM settings');
         }
         $total = 0;
         $complete = false;

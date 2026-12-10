@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 declare(strict_types=1);
 
 $configFile = getenv('MINIGAME_CONFIG') ?: __DIR__ . '/../config.php';
@@ -117,8 +119,9 @@ function page(string $title, string $body, bool $scripts = false): void
 {
     echo '<!doctype html><html lang="de"><head><meta charset="utf-8">'
         . '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        . '<title>' . e($title) . '</title><link rel="stylesheet" href="assets/style.css"></head><body>'
+        . '<title>' . e($title) . ' – ' . e(app_name()) . '</title><link rel="stylesheet" href="assets/style.css"><link rel="stylesheet" href="index.php?r=theme"></head><body>'
         . $body
+        . (str_contains($body, 'id="app"') ? '' : '<footer class="site-footer">' . ($brand = e(brand_line())) . ($brand !== '' ? ' · ' : '') . about_link() . '</footer>')
         . ($scripts ? '<script src="assets/qrcode.js"></script><script src="assets/app.js"></script>' : '')
         . '</body></html>';
 }
@@ -128,3 +131,5 @@ function post(string $key, int $max = 10000): string
     $v = $_POST[$key] ?? '';
     return is_string($v) ? mb_substr(trim($v), 0, $max) : '';
 }
+
+require __DIR__ . '/settings.php';

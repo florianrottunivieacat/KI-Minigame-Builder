@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 declare(strict_types=1);
 
 function slug(string $s): string
@@ -51,8 +53,8 @@ function build_export(?int $workshopId): string
         foreach ($chats as $c) {
             $dir = "$wDir/chat-{$c['id']}-" . slug($c['nickname']);
             $messages = q('SELECT id, role, content, status, error, finish_reason, endpoint, tokens_in, tokens_out, created_at FROM messages WHERE chat_id=? ORDER BY id', [$c['id']])->fetchAll();
-            $artifacts = q('SELECT message_id, version, html, created_at FROM artifacts WHERE chat_id=? ORDER BY version', [$c['id']])->fetchAll();
-            $byMessage = array_column($artifacts, 'version', 'message_id');
+            $artifacts = q('SELECT message_id, source, version, html, created_at FROM artifacts WHERE chat_id=? ORDER BY version', [$c['id']])->fetchAll();
+            $byMessage = array_column(array_filter($artifacts, fn ($a) => $a['message_id'] !== null), 'version', 'message_id');
 
             $md = "# {$c['nickname']} – {$w['title']}\n\nZugestimmt am {$c['consent_accepted_at']}:\n\n> "
                 . str_replace("\n", "\n> ", $c['consent_text_snapshot']) . "\n";
@@ -64,6 +66,12 @@ function build_export(?int $workshopId): string
                 $md .= "\n## $who ({$m['created_at']})$state\n\n{$m['content']}\n" . ($v ? "\n[Spiel Version $v](spiel-v$v.html)\n" : '');
                 $body .= '<div class="m ' . e($m['role']) . '"><strong>' . $who . '</strong> · ' . e($m['created_at'] . $state) . "\n" . e($m['content'])
                     . ($v ? "\n<a href=\"spiel-v$v.html\">Spiel Version $v</a>" : '') . '</div>';
+            }
+            foreach ($artifacts as $a) { // von Hand im Editor gespeicherte Versionen stehen nicht an einer KI-Antwort
+                if ($a['source'] === 'manual') {
+                    $md .= "\n## Im Editor gespeichert ({$a['created_at']})\n\n[Spiel Version {$a['version']}](spiel-v{$a['version']}.html)\n";
+                    $body .= '<div class="m"><strong>Editor</strong> · ' . e($a['created_at']) . "\n<a href=\"spiel-v{$a['version']}.html\">Spiel Version {$a['version']} (von Hand)</a></div>";
+                }
             }
             $zip->addFromString("$dir/chat.md", $md);
             $zip->addFromString("$dir/chat.html", export_page($c['nickname'], $body));
@@ -82,7 +90,7 @@ function build_export(?int $workshopId): string
     }
     db()->commit();
 
-    $zip->addFromString('index.html', export_page('Export der Mini-Game-Workshops', $index));
+    $zip->addFromString('index.html', export_page('Export: ' . app_name(), $index));
     if (!$zip->close()) {
         throw new RuntimeException('ZIP kann nicht gespeichert werden');
     }

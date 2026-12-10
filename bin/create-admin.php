@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 // Aufruf: php bin/create-admin.php mail@example.at   (Passwort wird abgefragt)
 declare(strict_types=1);
 require __DIR__ . '/../src/bootstrap.php';

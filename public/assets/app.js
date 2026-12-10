@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 'use strict';
 
 document.querySelectorAll('[data-qr]').forEach(el => {
@@ -20,7 +22,7 @@ const app = document.getElementById('app');
 if (app) {
   const $ = id => document.getElementById(id);
   const log = $('log'), notice = $('notice'), frame = $('frame'), select = $('version'), input = $('text');
-  let signature = '', latest = 0, shown = 0, gameError = '', busy = false, timer, working = false, lastWork = 0;
+  let latestId = 0, loadedId = 0, dirty = false, signature = '', latest = 0, shown = 0, gameError = '', busy = false, timer, working = false, lastWork = 0;
 
   const show = id => {
     shown = id;
@@ -55,11 +57,71 @@ if (app) {
     $('usage-text').textContent = 'Anfragen: ' + u.used + ' von ' + u.max + ' · Verbrauch: ' + fmt(u.tokens_in + u.tokens_out) + ' Tokens (Eingabe ' + fmt(u.tokens_in) + ', Ausgabe ' + fmt(u.tokens_out) + ')';
     $('send').disabled = busy || !open || left <= 0;
     notice.textContent = !open ? 'Der Chat ist gerade pausiert oder beendet.' : left <= 0 ? 'Euer Anfragenlimit ist erreicht. Fragt eure Workshop-Leitung.' : '';
-    select.replaceChildren(...state.versions.map(v => new Option('Version ' + v.version, v.id)));
+    select.replaceChildren(...state.versions.map(v => new Option('Version ' + v.version + (v.source === 'manual' ? ' (von Hand)' : ''), v.id)));
+    latestId = state.versions.length ? Number(state.versions.at(-1).id) : 0;
+    codeHint();
     const newest = state.versions.length ? Number(state.versions.at(-1).id) : 0;
     if (newest && newest !== latest) { latest = newest; show(newest); }
     else if (shown) select.value = shown;
   };
+
+
+  // --- HTML-Editor (Alternative zum Chat) ---
+  const code = $('code');
+  const note = $('code-note');
+  const STARTER = '<!doctype html>\n<html lang="de">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Mein Spiel</title>\n<style>\n  body { font-family: sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }\n  button { font-size: 1.1rem; margin: .3rem; padding: .5rem 1rem; }\n</style>\n</head>\n<body>\n<h1>Mein Story-Game</h1>\n<p id="text"></p>\n<div id="choices"></div>\n<script>\n  const scenes = {\n    start: { text: "Du stehst vor einer geheimnisvollen Tür.", choices: [["Öffnen", "innen"], ["Weggehen", "ende"]] },\n    innen: { text: "Drinnen wartet eine Überraschung!", choices: [["Neu starten", "start"]] },\n    ende: { text: "Du gehst nach Hause. Ende.", choices: [["Neu starten", "start"]] },\n  };\n  function show(name) {\n    document.getElementById("text").textContent = scenes[name].text;\n    const box = document.getElementById("choices");\n    box.replaceChildren(...scenes[name].choices.map(([label, next]) => {\n      const b = document.createElement("button");\n      b.textContent = label;\n      b.onclick = () => show(next);\n      return b;\n    }));\n  }\n  show("start");\n<\/script>\n</body>\n</html>\n';
+  const setNote = (text, error) => { if (note) { note.textContent = text; note.className = error ? 'error' : ''; } };
+  function codeHint() {
+    if (!code || code.closest('[hidden]')) return;
+    if (latestId && latestId !== loadedId && !dirty) setNote('Es gibt eine neuere Version. Mit „Neu laden“ übernehmen.', false);
+    $('save').disabled = busy;
+    if (busy) setNote('Die KI arbeitet gerade. Speichern geht danach wieder.', false);
+  }
+  async function loadCode(id) {
+    if (!id) { code.value = STARTER; loadedId = 0; dirty = false; setNote('Startvorlage geladen. Ändert den Code und speichert.', false); return; }
+    const res = await fetch('index.php?r=source&id=' + id);
+    if (!res.ok) { setNote('Version konnte nicht geladen werden.', true); return; }
+    code.value = (await res.json()).html;
+    loadedId = id; dirty = false;
+    setNote('Version geladen.', false);
+  }
+  async function saveCode() {
+    $('save').disabled = true;
+    try {
+      const res = await fetch('index.php?r=save', { method: 'POST', headers: { 'X-CSRF': app.dataset.csrf }, body: new URLSearchParams({ html: code.value, base: String(latestId) }) });
+      const data = await res.json();
+      if (!res.ok) { if (data.conflict) { signature = ''; await poll(); } throw new Error(data.error || 'Speichern fehlgeschlagen.'); }
+      loadedId = data.id; dirty = false; signature = '';
+      setNote('Gespeichert, das Spiel startet neu.', false);
+      await poll();
+    } catch (err) {
+      setNote(err.message, true);
+    }
+    $('save').disabled = busy;
+  }
+  if (code) {
+    code.addEventListener('input', () => { dirty = true; });
+    code.addEventListener('keydown', ev => {
+      if (ev.key === 'Tab') { ev.preventDefault(); code.setRangeText('  ', code.selectionStart, code.selectionEnd, 'end'); dirty = true; }
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === 's') { ev.preventDefault(); if (!$('save').disabled) saveCode(); }
+    });
+    $('save').addEventListener('click', saveCode);
+    $('reload').addEventListener('click', () => {
+      if (dirty && !confirm('Eure Änderungen im Editor gehen verloren. Trotzdem neu laden?')) return;
+      loadCode(shown || latestId);
+    });
+    const setMode = mode => {
+      $('chat-pane').hidden = mode !== 'chat';
+      $('code-pane').hidden = mode !== 'code';
+      document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x.dataset.mode === mode));
+      if (mode === 'code' && !loadedId && !dirty) loadCode(latestId);
+      codeHint();
+    };
+    document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    if (app.dataset.edit === 'editor') {
+      const first = setInterval(() => { if (signature) { clearInterval(first); loadCode(latestId); } }, 300);
+    }
+  }
 
   // Stößt die Warteschlange auf dem Server an (ersetzt einen Dauerprozess).
   const work = () => {
@@ -118,7 +180,8 @@ if (app) {
   addEventListener('message', ev => {
     if (ev.source !== frame.contentWindow || typeof ev.data?.gameError !== 'string') return;
     gameError = ev.data.gameError.slice(0, 300);
-    $('broken').hidden = false;
+    $('broken').hidden = app.dataset.edit === 'editor'; // ohne KI gibt es niemanden, der den Fehler repariert
+    if (code && !code.closest('[hidden]')) setNote('Fehler im Spiel: ' + gameError, true);
   });
   document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
     document.querySelector('.split').dataset.view = b.dataset.tab;

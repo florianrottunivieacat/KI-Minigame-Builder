@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 declare(strict_types=1);
 require __DIR__ . '/../src/bootstrap.php';
 require __DIR__ . '/../src/endpoints.php';
@@ -40,13 +42,13 @@ const STATUS = ['open' => 'offen', 'paused' => 'pausiert', 'closed' => 'beendet'
 function layout(string $title, string $body, string $crumbs = ''): void
 {
     global $action, $csrf;
-    $items = ['' => 'Workshops', 'stats' => 'Statistik', 'check' => 'Systemtest', 'safe' => 'Sichern'];
+    $items = ['' => 'Workshops', 'stats' => 'Statistik', 'check' => 'Systemtest', 'settings' => 'Einstellungen', 'safe' => 'Sichern'];
     $section = in_array($action, ['workshop', 'edit', 'chat'], true) ? '' : $action;
     $nav = '';
     foreach ($items as $key => $label) {
         $nav .= '<a href="admin.php' . ($key === '' ? '' : '?a=' . $key) . '"' . ($section === $key ? ' class="on" aria-current="page"' : '') . '>' . $label . '</a>';
     }
-    page($title, '<nav class="admin-nav"><strong>Mini-Game Admin</strong>' . $nav
+    page($title, '<nav class="admin-nav"><strong>' . e(app_name()) . ' · Admin</strong>' . $nav
         . '<form method="post" action="admin.php?a=logout">' . $csrf . '<button class="link">Abmelden</button></form></nav>'
         . '<main class="card wide">' . ($crumbs !== '' ? '<p class="crumbs">' . $crumbs . '</p>' : '') . '<h1>' . e($title) . '</h1>' . $body . '</main>', true);
 }
@@ -119,7 +121,7 @@ if ($action === 'edit') {
     $w = $id ? q('SELECT * FROM workshops WHERE id=?', [$id])->fetch() : [
         'title' => '', 'task_text' => 'Erfindet ein Story-Game mit mindestens drei Entscheidungen.',
         'system_prompt' => 'Hilf dem Team, Schritt für Schritt ein verzweigtes Story-Game zu entwickeln. Stelle am Ende eine Frage, die die Idee weiterbringt.',
-        'consent_text' => '', 'model' => 'gpt-4o', 'status' => 'paused', 'max_sessions' => 20, 'max_messages' => 40,
+        'consent_text' => '', 'model' => 'gpt-4o', 'status' => 'paused', 'max_sessions' => 20, 'max_messages' => 40, 'edit_mode' => 'both', 'endpoints' => null,
     ];
     if (!$w) {
         fail(404, 'Workshop nicht gefunden.');
@@ -132,18 +134,24 @@ if ($action === 'edit') {
         $w['status'] = isset(STATUS[post('status')]) ? post('status') : 'paused';
         $w['max_sessions'] = max(1, min(500, (int) post('max_sessions')));
         $w['max_messages'] = max(1, min(500, (int) post('max_messages')));
+        $w['edit_mode'] = in_array(post('edit_mode'), ['both', 'chat', 'editor'], true) ? post('edit_mode') : 'both';
         $hours = (int) post('join_hours');
+        $picked = array_values(array_intersect(array_map('strval', array_keys(endpoints())), array_map('strval', (array) ($_POST['endpoints'] ?? []))));
+        $w['endpoints'] = $picked === allowed_endpoints(null) ? null : implode(',', $picked); // NULL = Standard (alle Uni-Zugänge)
         if ($w['title'] === '' || $w['model'] === '' || $w['consent_text'] === '') {
             $error = '<p class="error">Titel, Modell und Zustimmungstext sind Pflicht.</p>';
-        } elseif (tai_enabled() && mb_strlen($w['system_prompt']) > prompt_budget()) {
-            $error = '<p class="error">Die Instruktion ist ' . mb_strlen($w['system_prompt']) . ' Zeichen lang, erlaubt sind ' . prompt_budget() . ' (Rest der 2000 Zeichen belegt die feste Basisinstruktion).</p>';
+        } elseif (!$picked) {
+            $error = '<p class="error">Bitte mindestens einen API-Zugang erlauben.</p>';
+        } elseif (mb_strlen($w['system_prompt']) > prompt_budget($picked)) {
+            $error = '<p class="error">Die Instruktion ist ' . mb_strlen($w['system_prompt']) . ' Zeichen lang, erlaubt sind ' . prompt_budget($picked)
+                . (prompt_budget($picked) < OPEN_MAX_PROMPT ? ' (Rest der 2000 Zeichen der Uni-Tailored-AI belegt die feste Basisinstruktion; mit nur OpenAI/Azure-Zugängen sind ' . OPEN_MAX_PROMPT . ' möglich).' : '.') . '</p>';
         } else {
-            $values = [$w['title'], $w['system_prompt'], $w['task_text'], $w['consent_text'], $w['model'], $w['status'], $w['max_sessions'], $w['max_messages']];
+            $values = [$w['title'], $w['system_prompt'], $w['task_text'], $w['consent_text'], $w['model'], $w['status'], $w['max_sessions'], $w['max_messages'], $w['edit_mode'], $w['endpoints']];
             if ($id) {
-                q('UPDATE workshops SET title=?, system_prompt=?, task_text=?, consent_text=?, model=?, status=?, max_sessions=?, max_messages=? WHERE id=?', [...$values, $id]);
+                q('UPDATE workshops SET title=?, system_prompt=?, task_text=?, consent_text=?, model=?, status=?, max_sessions=?, max_messages=?, edit_mode=?, endpoints=? WHERE id=?', [...$values, $id]);
             } else {
-                q('INSERT INTO workshops (title, system_prompt, task_text, consent_text, model, status, max_sessions, max_messages, join_token, join_expires_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,NOW())', [...$values, token()]);
+                q('INSERT INTO workshops (title, system_prompt, task_text, consent_text, model, status, max_sessions, max_messages, edit_mode, endpoints, join_token, join_expires_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW())', [...$values, token()]);
                 $id = (int) db()->lastInsertId();
                 $hours = $hours ?: 8;
             }
@@ -162,10 +170,25 @@ if ($action === 'edit') {
     foreach (STATUS as $key => $label) {
         $options .= "<option value=\"$key\"" . ($w['status'] === $key ? ' selected' : '') . ">$label</option>";
     }
+    $selected = $isPost ? ($picked ?? []) : allowed_endpoints($w['endpoints'] ?? null);
+    $boxes = '';
+    $external = false;
+    foreach (endpoints() as $n => $ep) {
+        $n = (string) $n;
+        $external = $external || endpoint_type($ep) !== 'uai';
+        $boxes .= '<label class="check"><input type="checkbox" name="endpoints[]" value="' . e($n) . '"' . (in_array($n, $selected, true) ? ' checked' : '') . '> '
+            . e($n) . ' <small>(' . e(endpoint_label($ep)) . ')</small></label>';
+    }
+    $access = '<fieldset><legend>Erlaubte API-Zugänge</legend>' . $boxes
+        . '<p><small>Die Teams werden nach Gewicht auf die angehakten Zugänge verteilt. Standard sind die Uni-Zugänge. '
+        . ($external ? 'OpenAI und Azure OpenAI sind andere Anbieter als die Uni: Datenschutz klären und den Zustimmungstext entsprechend anpassen. ' : '')
+        . 'Mit Uni-Zugängen gilt für die Instruktion die Grenze der Tailored AI (' . prompt_budget(allowed_endpoints(null)) . ' Zeichen), mit nur OpenAI/Azure sind ' . OPEN_MAX_PROMPT . ' möglich.</small></p></fieldset>';
     layout($id ? $w['title'] : 'Neuer Workshop', ($id ? workshop_tabs($id, 'edit') : '') . $error . '<form method="post">' . $csrf
         . $input('Titel', 'title') . $area('Arbeitsauftrag (sehen die Teams)', 'task_text', 3)
-        . $area('Instruktionen für die KI (max. ' . (tai_enabled() ? prompt_budget() : 8000) . ' Zeichen, davor steht die feste Basisinstruktion)', 'system_prompt', 6) . $area('Zustimmungstext (Pflicht-Checkbox)', 'consent_text', 8)
-        . $input('Modell', 'model') . "<label>Status<select name=\"status\">$options</select></label>"
+        . $area('Instruktionen für die KI (max. ' . prompt_budget($selected) . ' Zeichen bei den gewählten Zugängen, davor steht die feste Basisinstruktion)', 'system_prompt', 6) . $area('Zustimmungstext (Pflicht-Checkbox). Die Teams geben ihre Vornamen ein, bitte im Text erwähnen.', 'consent_text', 8)
+        . $input('Modell (Name wie bei der Uni-API; bei OpenAI/Azure per model_map in config.php zugeordnet)', 'model') . $access . "<label>Status<select name=\"status\">$options</select></label>"
+        . '<label>Arbeitsweise der Teams<select name="edit_mode">' . implode('', array_map(fn ($k, $l) => '<option value="' . $k . '"' . (($w['edit_mode'] ?? 'both') === $k ? ' selected' : '') . '>' . $l . '</option>',
+            ['both', 'chat', 'editor'], ['Chat und HTML-Editor', 'Nur Chat mit der KI', 'Nur HTML-Editor (ohne KI)'])) . '</select></label>'
         . $input('Maximale Teams', 'max_sessions', 'number') . $input('Anfragen je Team (Budget; Tokens werden nur angezeigt)', 'max_messages', 'number')
         . '<label>Beitritts-QR gültig für weitere Stunden (leer = unverändert, neu: 8)<input type="number" name="join_hours" min="1" max="720"></label>'
         . '<button>Speichern</button></form>'
@@ -176,7 +199,8 @@ if ($action === 'edit') {
 if ($action === 'workshop') {
     $w = q('SELECT * FROM workshops WHERE id=?', [$id])->fetch() ?: fail(404, 'Workshop nicht gefunden.');
     $apiNames = array_map('strval', array_keys(endpoints()));
-    if ($isPost && in_array(post('target'), $apiNames, true)) {
+    $allowed = workshop_endpoints($id);
+    if ($isPost && in_array(post('target'), $allowed, true)) {
         $ids = post('move') !== '' ? [(int) post('move')]
             : q('SELECT id FROM sessions WHERE workshop_id=? AND endpoint=?', [$id, post('from')])->fetchAll(PDO::FETCH_COLUMN);
         foreach ($ids as $sessionId) {
@@ -213,7 +237,7 @@ if ($action === 'workshop') {
         $dialog = 'qr' . (int) $s['chat_id'];
         $link = url('/index.php?r=resume&t=' . unseal($s['resume_token_enc']));
         $choices = '';
-        foreach ($apiNames as $n) {
+        foreach ($allowed as $n) {
             $choices .= '<option' . ($s['endpoint'] === $n ? ' selected' : '') . '>' . e($n) . '</option>';
         }
         $mover = '<form method="post">' . $csrf . '<input type="hidden" name="move" value="' . (int) $s['id'] . '"><select name="target" aria-label="API-Zugang">' . $choices . '</select> <button>Umziehen</button></form>';
@@ -243,17 +267,19 @@ if ($action === 'workshop') {
             $info .= '<br><small>Letzter Fehler ' . e($st['last_error_at']) . ': ' . e(mb_substr($st['last_error'], 0, 160)) . '</small>';
         }
         $moveAll = '';
-        $others = array_diff($apiNames, [(string) $name]);
+        $others = array_diff($allowed, [(string) $name]);
         if (($sessionCount[$name] ?? 0) > 0 && $others) {
             $choices = implode('', array_map(fn ($n) => '<option>' . e($n) . '</option>', $others));
             $moveAll = '<form method="post">' . $csrf . '<input type="hidden" name="from" value="' . e((string) $name) . '"><select name="target" aria-label="Ziel">' . $choices . '</select> <button>Alle umziehen</button></form>';
         }
-        $apiRows .= '<tr><td>' . e((string) $name) . '</td><td>' . (int) ($sessionCount[$name] ?? 0) . '</td><td>' . (int) $u['ok'] . '</td><td>' . (int) $u['t_in'] . '</td><td>' . (int) $u['t_out'] . '</td><td>' . $info . $moveAll . '</td></tr>';
+        $cfg = endpoints()[$name] ?? null;
+        $label = ($cfg ? '<br><small>' . e(endpoint_label($cfg)) . (in_array((string) $name, $allowed, true) ? '' : ', für diesen Workshop nicht freigegeben') . '</small>' : '');
+        $apiRows .= '<tr><td>' . e((string) $name) . $label . '</td><td>' . (int) ($sessionCount[$name] ?? 0) . '</td><td>' . (int) $u['ok'] . '</td><td>' . (int) $u['t_in'] . '</td><td>' . (int) $u['t_out'] . '</td><td>' . $info . $moveAll . '</td></tr>';
     }
     $taiRows = '';
     $taiInfo = array_column(q('SELECT * FROM workshop_ai WHERE workshop_id=?', [$id])->fetchAll(), null, 'endpoint');
     $currentHash = hash('sha256', full_prompt((string) $w['system_prompt']) . "\n" . tai_name($w));
-    foreach ($apiNames as $n) {
+    foreach (array_filter($apiNames, fn ($n) => endpoint_type(endpoints()[$n]) === 'uai') as $n) {
         $t = $taiInfo[$n] ?? null;
         $state = !$t ? 'noch nicht angelegt' : ($t['last_error'] !== null ? '<span class="error">Fehler: ' . e(mb_substr($t['last_error'], 0, 200)) . '</span>'
             : ($t['prompt_hash'] === $currentHash ? '✅ synchron' : 'veraltet (wird beim nächsten Einsatz abgeglichen)'));
@@ -262,7 +288,7 @@ if ($action === 'workshop') {
     $flash = isset($_SESSION['flash']) ? '<p>' . e((string) $_SESSION['flash']) . '</p>' : '';
     unset($_SESSION['flash']);
     $taiSection = '<h2>Tailored AI</h2>' . $flash . (tai_enabled()
-        ? '<p>Je Zugang eine eigene Tailored AI mit Basisinstruktion und eurer Instruktion (' . mb_strlen(full_prompt((string) $w['system_prompt'])) . ' von ' . TAI_MAX_PROMPT . ' Zeichen). Ohne Tailored AI nutzt die Plattform automatisch den Rückfall (Regeln in der ersten Nachricht).</p>'
+        ? '<p>Nur für Uni-API-Zugänge. OpenAI- und Azure-Zugänge bekommen Basisinstruktion und Instruktion als Systemnachricht.</p><p>Je Uni-Zugang eine eigene Tailored AI mit Basisinstruktion und eurer Instruktion (' . mb_strlen(full_prompt((string) $w['system_prompt'])) . ' von ' . TAI_MAX_PROMPT . ' Zeichen). Ohne Tailored AI nutzt die Plattform automatisch den Rückfall (Regeln in der ersten Nachricht).</p>'
           . '<table><tr><th>Zugang</th><th>ID</th><th>Zustand</th><th>Zuletzt</th></tr>' . $taiRows . '</table>'
           . '<form method="post">' . $csrf . '<button name="tai" value="sync">Jetzt abgleichen</button> <button name="tai" value="delete">Tailored AIs löschen</button></form>'
         : '<p>Ausgeschaltet (<code>use_tailored_ai</code> in config.php).</p>');
@@ -302,8 +328,8 @@ if ($action === 'chat') {
     $crumbs = '<a href="admin.php">Workshops</a> › <a href="admin.php?a=workshop&id=' . (int) $c['workshop_id'] . '">' . e($wTitle) . '</a> › ' . e($c['nickname']);
     $out = '<form method="post">' . $csrf . '<button>' . ($c['locked_at'] ? 'Chat entsperren' : 'Chat sperren') . '</button></form>'
         . '<details><summary>Zugestimmt am ' . e($c['consent_accepted_at']) . '</summary><p>' . nl2br(e($c['consent_text_snapshot'])) . '</p></details><h2>Spielversionen</h2><p>';
-    foreach (q('SELECT id, version FROM artifacts WHERE chat_id=? ORDER BY version', [$id]) as $a) {
-        $out .= '<a href="admin.php?a=artifact&id=' . (int) $a['id'] . '" target="_blank" rel="noopener">Version ' . (int) $a['version'] . '</a> ';
+    foreach (q('SELECT id, version, source FROM artifacts WHERE chat_id=? ORDER BY version', [$id]) as $a) {
+        $out .= '<a href="admin.php?a=artifact&id=' . (int) $a['id'] . '" target="_blank" rel="noopener">Version ' . (int) $a['version'] . ($a['source'] === 'manual' ? ' (von Hand)' : '') . '</a> ';
     }
     $msgs = q('SELECT * FROM messages WHERE chat_id=? ORDER BY id', [$id])->fetchAll();
     $maxMsg = (int) q('SELECT max_messages FROM workshops WHERE id=?', [$c['workshop_id']])->fetchColumn();
@@ -314,6 +340,53 @@ if ($action === 'chat') {
             . ($m['status'] !== 'done' ? ' <em>(' . e($m['status']) . ')</em>' : '') . ($m['error'] ? '<p class="error">' . e($m['error']) . '</p>' : '') . $tok . '</td></tr>';
     }
     layout($c['nickname'], $out . '</table>', $crumbs);
+    exit;
+}
+
+if ($action === 'settings') {
+    $error = '';
+    $v = settings();
+    if ($isPost && post('reset') === '1') {
+        settings_save(SETTING_DEFAULTS);
+        $_SESSION['flash'] = 'Auf die Standardwerte zurückgesetzt.';
+        redirect('admin.php?a=settings');
+    }
+    if ($isPost) {
+        $v = ['app_name' => post('app_name', 60), 'org_name' => post('org_name', 100)];
+        foreach (['color_primary', 'color_nav', 'color_bg', 'color_text'] as $k) {
+            $v[$k] = strtolower(post($k, 7));
+        }
+        $v['source_url'] = post('source_url', 200);
+        if ($v['app_name'] === '') {
+            $error = 'Der Name darf nicht leer sein.';
+        } elseif ($v['source_url'] !== '' && !preg_match('#^https?://[^\s<>"\']+$#i', $v['source_url'])) {
+            $error = 'Die Quellcode-Adresse muss mit http:// oder https:// beginnen.';
+        } elseif (array_filter(array_intersect_key($v, array_flip(['color_primary', 'color_nav', 'color_bg', 'color_text'])), fn ($c) => !is_color($c))) {
+            $error = 'Farben bitte als Hexwert angeben, z. B. #0063a6.';
+        } elseif (contrast($v['color_primary'], '#ffffff') < 3) {
+            $error = 'Die Hauptfarbe ist zu hell: Sie wird auch als Schriftfarbe auf Weiß verwendet (Kontrast mindestens 3:1, jetzt ' . number_format(contrast($v['color_primary'], '#ffffff'), 1) . ':1).';
+        } elseif (contrast($v['color_text'], $v['color_bg']) < 4.5) {
+            $error = 'Schriftfarbe und Hintergrund haben zu wenig Kontrast (mindestens 4,5:1, jetzt ' . number_format(contrast($v['color_text'], $v['color_bg']), 1) . ':1).';
+        } else {
+            settings_save($v);
+            $_SESSION['flash'] = 'Gespeichert.';
+            redirect('admin.php?a=settings');
+        }
+        $error = '<p class="error">' . e($error) . '</p>';
+    }
+    $flash = isset($_SESSION['flash']) ? '<p>' . e((string) $_SESSION['flash']) . '</p>' : '';
+    unset($_SESSION['flash']);
+    $color = fn (string $label, string $k) => '<label>' . $label . '<input type="color" name="' . $k . '" value="' . e($v[$k]) . '"></label>';
+    layout('Einstellungen', $flash . $error . '<form method="post">' . $csrf
+        . '<label>Name der Anwendung<input name="app_name" maxlength="60" value="' . e($v['app_name']) . '" required></label>'
+        . '<label>Organisation (erscheint unten und im Kopf des Chats, leer lassen für keine)<input name="org_name" maxlength="100" value="' . e($v['org_name']) . '"></label>'
+        . '<label>Adresse des Quellcodes dieser Installation (Pflicht der AGPL, wenn ihr den Code verändert habt; sonst leer lassen)<input name="source_url" maxlength="200" value="' . e($v['source_url']) . '" placeholder="https://"></label>'
+        . '<h2>Farben</h2><div class="colors">' . $color('Hauptfarbe (Knöpfe, Reiter, Nachrichten)', 'color_primary') . $color('Leiste im Admin', 'color_nav')
+        . $color('Hintergrund', 'color_bg') . $color('Schrift', 'color_text') . '</div>'
+        . '<p><button>Speichern</button></p></form>'
+        . '<form method="post">' . $csrf . '<button name="reset" value="1">Auf Standard zurücksetzen</button></form>'
+        . '<p><small>Die Schriftfarbe auf Knöpfen und in der Leiste wird automatisch Weiß oder Dunkel, je nachdem, was auf eurer Farbe besser lesbar ist. '
+        . 'Alle Teams sehen Änderungen beim nächsten Laden der Seite.</small></p>');
     exit;
 }
 

@@ -1,4 +1,11 @@
-# KI-Mini-Game-Workshops
+# Minigame-Workshop
+
+Plattform für Schulworkshops, in denen Teams mit einem KI-Chat ein Story-Mini-Game (eine einzelne HTML-Datei) bauen.
+Entwickelt von Florian Rott, Universität Wien, mit freundlicher Unterstützung von Claude Code (Anthropic).
+
+**Freie Software:** Code unter [AGPL-3.0-or-later](LICENSE), Dokumentation unter [CC BY-SA 4.0](LICENSE-DOCS).
+Jeder darf sie nutzen, verändern und weitergeben, mit Namensnennung (siehe [NOTICE](NOTICE)); Weiterentwicklungen
+müssen unter derselben Lizenz öffentlich bleiben, auch wenn sie nur als Webdienst betrieben werden.
 
 Schlankes PHP (8.1+) mit MySQL/MariaDB, ohne Framework und ohne Composer.
 Benötigte PHP-Erweiterungen: pdo_mysql, curl, openssl, mbstring, zip, zlib.
@@ -146,3 +153,59 @@ Zusammen höchstens 2000 Zeichen, der Workshop-Editor zeigt das Limit an.
 - Budget ist das Anfragenlimit je Team („Anfragen je Team“ in den Workshop-Einstellungen). Tokens werden nur angezeigt, es gibt kein Token- oder Kostenbudget.
 - Team-Chat: Balken „Anfragen x von y“ mit Verbrauch in Tokens; wird gelb bei 20 % Rest, rot und gesperrt bei 0.
 - Admin: derselbe Balken je Team (Übersicht) und im Chat-Verlauf, dazu Tokens je Antwort.
+
+## HTML-Editor (ab 0.7.0)
+
+Pro Workshop einstellbar („Arbeitsweise der Teams“): Chat und HTML-Editor (Standard), nur Chat oder nur Editor ohne KI.
+
+- Im Team-Fenster schaltet „Chat | Code“ um. „Speichern und starten“ (oder Strg+S) legt eine neue Spielversion an (im Versionswähler „von Hand“), die Vorschau startet neu.
+- Die KI bekommt bei der nächsten Nachricht automatisch den aktuellen, auch von Hand geänderten Code.
+- Konflikte: Wurde zwischenzeitlich eine neuere Version gespeichert (KI oder anderes Gerät), wird nicht überschrieben, das Team lädt neu. Während die KI arbeitet, ist Speichern gesperrt.
+- Handversionen zählen nicht gegen das Anfragenlimit, höchstens 400 KB je Version und 300 Versionen je Chat.
+- Update bestehender Installationen: `install.php` ausführen (neue Spalten `workshops.edit_mode`, `artifacts.source`, `artifacts.message_id` darf leer sein).
+
+## Einstellungen: Name, Organisation, Farben (ab 0.8.0)
+
+Admin > Einstellungen: Name der Anwendung (Vorgabe „Minigame-Workshop“), Organisation (Vorgabe leer), Adresse des Quellcodes und vier Farben (Haupt-, Leisten-, Hintergrund- und Schriftfarbe). Der Name steht im Seitentitel und in der Admin-Leiste, Name und Organisation in der Fußzeile und im Kopf des Team-Chats. Die Schriftfarbe auf Knöpfen wählt die Plattform automatisch (weiß oder dunkel). Zu geringer Kontrast wird beim Speichern abgelehnt. Die Farben kommen als Stylesheet (`index.php?r=theme`), die Einstellungen sind Teil des Backups. Update: `install.php` ausführen (neue Tabelle `settings`).
+
+## OpenAI und Azure OpenAI als Zugänge (ab 0.9.0)
+
+Neben der Uni-API (`type` `uai`, Vorgabe) gibt es die Typen `openai` (OpenAI direkt und kompatible Server) und `azure`
+(Azure OpenAI). Beispiele stehen auskommentiert in `config.sample.php`. Schlüssel und Preise stehen in `config.php`.
+
+- **Zuteilung:** Gewicht, feste Session-Bindung, Umziehen, Pausen und Warteschlange gelten für alle Typen. Die Leitung
+  hakt im Workshop (Bearbeiten) die erlaubten Zugänge an. **Ohne Auswahl nutzt ein Workshop nur die Uni-Zugänge.**
+  Wird die Auswahl später eingeschränkt, ziehen Sessions an nicht mehr erlaubten Zugängen automatisch um.
+- **Systemprompt:** OpenAI/Azure erhalten Basisinstruktion und Instruktion als echte Systemnachricht (keine Tailored AI).
+  Die Grenze von 2000 Zeichen gilt nur, wenn ein Uni-Zugang erlaubt ist, sonst sind 8000 Zeichen möglich.
+- **Modellnamen:** Das Workshop-Modell wird je Zugang über `model_map` übersetzt, sonst gilt `default_model`, sonst der
+  Name selbst. Bei Azure ist der Wert der Bereitstellungsname (deployment). Das tatsächlich benutzte Modell steht an
+  jeder Antwort und bestimmt den Preis in der Statistik.
+- **Azure:** Mit `api_version` die klassische Adresse `/openai/deployments/<name>/chat/completions?api-version=…`,
+  ohne `api_version` die neue Schnittstelle `/openai/v1/`. Authentifizierung per Header `api-key`.
+- **Token-Parameter:** Automatisch `max_completion_tokens` plus `reasoning_effort` für `gpt-5*` und `o*`, sonst
+  `max_tokens`. Pro Zugang überschreibbar mit `token_param` (`auto`, `max_tokens`, `max_completion_tokens`, `none`) und
+  `reasoning` (`true`/`false`, wichtig, wenn Azure-Bereitstellungen beliebige Namen haben).
+- **Fehler:** 429 mit `insufficient_quota` (Guthaben leer) pausiert den Zugang 15 Minuten und lässt die Anfrage warten,
+  bis die Leitung umzieht. Normale Rate-Limits pausieren eine Minute. Der Inhaltsfilter von Azure liefert eine freundliche
+  Antwort statt eines Fehlers.
+- **Preise und Guthaben:** Die Anbieter nennen keine Preise per API. `prices` je Modell in USD je 1 Mio. Tokens
+  (`['in' => 2.5, 'out' => 10.0]`); ohne Eintrag zeigt die Statistik „kein Preis“ und rechnet nicht. `credit` und die
+  Monatsrechnung funktionieren wie bei der Uni-API (Schätzung).
+- **Systemtest:** Modelle abrufen, Probespiel und Regelbruch-Versuch auch für OpenAI/Azure.
+- **Datenschutz:** OpenAI und Azure sind andere Anbieter als die Uni. Vor dem Einsatz mit Schülerinnen und Schülern
+  klären und den Zustimmungstext des Workshops entsprechend anpassen.
+
+**Update von 0.8:** Dateien ersetzen, `install.php` einmal ausführen (neue Spalten `workshops.endpoints`, `messages.model`),
+Worker neu starten.
+
+## Lizenz, Namensnennung und Verantwortung
+
+- **Lizenz:** AGPL-3.0-or-later (Datei `LICENSE`). Wer eine veränderte Version betreibt, muss deren Quellcode allen Nutzerinnen und Nutzern
+  zugänglich machen (Admin > Einstellungen > Adresse des Quellcodes) und die Namensnennung beibehalten (`NOTICE`).
+  Die Seite `index.php?r=about` und der Fußzeilen-Link „Lizenz und Quellcode“ gehören zur Namensnennung und dürfen nicht entfernt werden.
+- **Namen und Logos** der Universität Wien und anderer Organisationen sind nicht mitlizenziert. Die Standardwerte sind neutral.
+- **Drittkomponenten:** siehe `THIRD-PARTY-NOTICES` (qrcode-generator, MIT).
+- **Verantwortung der Betreiber:** Datenschutz, Einwilligung der Teilnehmenden (bei Minderjährigen auch der Erziehungsberechtigten), Jugendschutz und
+  die Wahl der KI-Anbieter müssen vor dem Einsatz selbst geklärt werden. Die Basisinstruktion ist ein Hilfsmittel ohne Garantie. Es gibt keine Gewährleistung.
+- Sicherheit: `SECURITY.md`. Mitwirken: `CONTRIBUTING.md`. Änderungen: `CHANGELOG.md`.

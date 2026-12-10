@@ -1,0 +1,27 @@
+Minigame-Workshop
+Copyright (C) 2026 Florian Rott, Universität Wien
+
+Entwickelt von Florian Rott, Universität Wien, mit freundlicher Unterstützung von Claude Code (Anthropic).
+
+Lizenz
+------
+Der Quellcode steht unter der GNU Affero General Public License, Version 3 oder (nach Wahl) jeder neueren
+Version (SPDX: AGPL-3.0-or-later), siehe Datei LICENSE. Die Dokumentation (README.md, SECURITY.md,
+CONTRIBUTING.md, CHANGELOG.md, NOTICE) steht unter CC BY-SA 4.0, siehe Datei LICENSE-DOCS.
+
+Namensnennung (zusätzliche Bedingung nach AGPL-3.0, Abschnitt 7 b)
+-----------------------------------------------------------------
+Wer diese Software oder eine Abwandlung davon weitergibt oder über ein Netzwerk betreibt, muss
+ 1. diesen Hinweis (NOTICE) sowie die Urheberangaben in den Quelldateien unverändert beibehalten und
+ 2. in der laufenden Anwendung weiterhin einen Verweis auf die Lizenzseite („Freie Software · Lizenz und
+    Quellcode“) mit der Nennung der Urheber anbieten,
+ 3. bei Abwandlungen deutlich kennzeichnen, dass sie verändert wurden, und den geänderten Quellcode
+    gemäß AGPL-3.0, Abschnitt 13, allen Nutzerinnen und Nutzern der Anwendung zugänglich machen
+    (Einstellung „Adresse des Quellcodes“ im Admin).
+Namen, Logos und Marken der Universität Wien und anderer Organisationen sind von der Lizenz nicht umfasst.
+
+Keine Gewährleistung
+--------------------
+Die Software wird ohne Gewährleistung und ohne Haftung bereitgestellt (AGPL-3.0, Abschnitte 15 und 16).
+Die Betreiber sind selbst verantwortlich für Datenschutz, Einwilligungen, Jugendschutz und die Wahl der
+KI-Anbieter.

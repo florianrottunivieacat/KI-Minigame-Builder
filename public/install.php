@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 // Einrichtung ohne Serverzugang: Tabellen anlegen/aktualisieren, Admin anlegen, Backup einspielen.
 // Alle Aktionen verlangen den app_key aus config.php. Nach der Einrichtung diese Datei löschen.
 declare(strict_types=1);
@@ -33,17 +35,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $done[] = 'Tabellen angelegt.';
         } else {
             foreach ([['sessions', 'endpoint', 'VARCHAR(60) NULL AFTER nickname'], ['messages', 'endpoint', 'VARCHAR(60) NULL AFTER finish_reason'],
-                      ['messages', 'started_at', 'DATETIME NULL AFTER endpoint']] as [$table, $column, $type]) {
+                      ['messages', 'started_at', 'DATETIME NULL AFTER endpoint'], ['messages', 'model', 'VARCHAR(100) NULL AFTER endpoint'], ['workshops', 'endpoints', 'VARCHAR(500) NULL'],
+                      ['workshops', 'edit_mode', "VARCHAR(10) NOT NULL DEFAULT 'both'"], ['artifacts', 'source', "VARCHAR(10) NOT NULL DEFAULT 'ai' AFTER message_id"]] as [$table, $column, $type]) {
                 if (!q("SHOW COLUMNS FROM $table LIKE '$column'")->fetch()) {
                     db()->exec("ALTER TABLE $table ADD COLUMN $column $type");
                     $done[] = "Spalte $table.$column ergänzt.";
                 }
+            }
+            if (q("SHOW COLUMNS FROM sessions LIKE 'nickname'")->fetch()['Type'] === 'varchar(60)') {
+                db()->exec('ALTER TABLE sessions MODIFY nickname VARCHAR(150) NOT NULL');
+                $done[] = 'sessions.nickname auf 150 Zeichen erweitert.';
+            }
+            if (q("SHOW COLUMNS FROM artifacts LIKE 'message_id'")->fetch()['Null'] === 'NO') {
+                db()->exec('ALTER TABLE artifacts MODIFY message_id BIGINT UNSIGNED NULL');
+                $done[] = 'artifacts.message_id darf leer sein.';
             }
             db()->exec('CREATE TABLE IF NOT EXISTS endpoint_state (name VARCHAR(60) PRIMARY KEY, failures INT UNSIGNED NOT NULL DEFAULT 0, paused_until DATETIME NULL,
                 last_ok_at DATETIME NULL, last_error VARCHAR(500) NULL, last_error_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
             db()->exec('CREATE TABLE IF NOT EXISTS workshop_ai (workshop_id INT UNSIGNED NOT NULL, endpoint VARCHAR(60) NOT NULL, tai_id VARCHAR(64) NULL,
                 prompt_hash CHAR(64) NOT NULL DEFAULT \'\', last_error VARCHAR(500) NULL, synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (workshop_id, endpoint), FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE CASCADE) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+            db()->exec('CREATE TABLE IF NOT EXISTS settings (k VARCHAR(60) NOT NULL PRIMARY KEY, v VARCHAR(300) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
             $done[] = 'Datenbank ist aktuell.';
         }
         if (($_FILES['backup']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {

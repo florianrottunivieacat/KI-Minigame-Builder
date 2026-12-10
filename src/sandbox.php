@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 declare(strict_types=1);
 
 /** Liefert KI-generiertes HTML isoliert aus: eigener (leerer) Ursprung, keine Netzwerkzugriffe. */

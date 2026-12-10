@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 // Tailored AI: je Workshop und API-Zugang eine eigene Tailored AI mit Systemprompt = Basisinstruktion + Auftrag.
 declare(strict_types=1);
 
@@ -47,7 +49,7 @@ function tai_name(array $w): string
 function tai_sync(array $w, string $endpoint, bool $force = false): ?string
 {
     $ep = endpoints()[$endpoint] ?? null;
-    if ($ep === null) {
+    if ($ep === null || endpoint_type($ep) !== 'uai') { // Tailored AI gibt es nur bei der Uni-API
         return null;
     }
     $wid = (int) $w['id'];
@@ -99,8 +101,10 @@ function tai_sync(array $w, string $endpoint, bool $force = false): ?string
 function tai_sync_workshop(array $w, bool $force = false): array
 {
     $out = [];
-    foreach (array_keys(endpoints()) as $name) {
-        $out[(string) $name] = tai_sync($w, (string) $name, $force);
+    foreach (endpoints() as $name => $ep) {
+        if (endpoint_type($ep) === 'uai') {
+            $out[(string) $name] = tai_sync($w, (string) $name, $force);
+        }
     }
     return $out;
 }

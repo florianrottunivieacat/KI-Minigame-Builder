@@ -1,4 +1,6 @@
 <?php
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 Florian Rott, Universität Wien
 // Statistik: Anfragen, Tokens und geschätzte Kosten je API-Zugang (UAI), gesamt oder je Workshop.
 declare(strict_types=1);
 require_once __DIR__ . '/endpoints.php';
@@ -6,12 +8,21 @@ require_once __DIR__ . '/endpoints.php';
 /** Preise (USD je Token, umgerechnet von „je 1000 Tokens“) laut GET /api/v1/llm/models, je Zugang, 10 Minuten in der Admin-Sitzung zwischengespeichert. */
 function model_prices(string $endpoint): array
 {
+    $ep = endpoints()[$endpoint] ?? null;
     $cache = $_SESSION['prices_v2'][$endpoint] ?? null;
-    if ($cache && $cache['at'] > time() - 600) {
+    if ($ep && endpoint_type($ep) === 'uai' && $cache && $cache['at'] > time() - 600) {
         return $cache['data'];
     }
-    $ep = endpoints()[$endpoint] ?? null;
     $prices = [];
+    if ($ep && endpoint_type($ep) !== 'uai') {
+        // OpenAI/Azure liefern keine Preise: aus config.php, USD je 1 Mio. Tokens ['modell' => ['in' => 2.5, 'out' => 10]]
+        foreach ($ep['prices'] ?? [] as $model => $p) {
+            if (isset($p['in'], $p['out'])) {
+                $prices[(string) $model] = ['in' => (float) $p['in'] / 1e6, 'out' => (float) $p['out'] / 1e6];
+            }
+        }
+        return $prices;
+    }
     if ($ep) {
         $ch = curl_init(rtrim($ep['base_url'], '/') . '/api/v1/llm/models');
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 15,
@@ -63,7 +74,7 @@ function stats_page(?int $workshopId): string
             SUM(m.finish_reason='length') AS cut";
 
     // je Zugang und Modell (für die Kostenrechnung)
-    $perModel = q("SELECT m.endpoint, w.model, $agg $base GROUP BY m.endpoint, w.model ORDER BY m.endpoint, w.model")->fetchAll();
+    $perModel = q("SELECT m.endpoint, COALESCE(m.model, w.model) AS model, $agg $base GROUP BY m.endpoint, COALESCE(m.model, w.model) ORDER BY m.endpoint, COALESCE(m.model, w.model)")->fetchAll();
     $byEp = [];
     foreach ($perModel as $r) {
         $e = &$byEp[$r['endpoint']];
@@ -87,9 +98,9 @@ function stats_page(?int $workshopId): string
 
     // Verbrauch im laufenden Monat (alle Workshops): das Guthaben setzt sich am 1. jeden Monats zurück.
     $monthCost = [];
-    foreach (q("SELECT m.endpoint, w.model, COALESCE(SUM(m.tokens_in),0) AS t_in, COALESCE(SUM(m.tokens_out),0) AS t_out
+    foreach (q("SELECT m.endpoint, COALESCE(m.model, w.model) AS model, COALESCE(SUM(m.tokens_in),0) AS t_in, COALESCE(SUM(m.tokens_out),0) AS t_out
                 FROM messages m JOIN chats c ON c.id=m.chat_id JOIN sessions s ON s.id=c.session_id JOIN workshops w ON w.id=s.workshop_id
-                WHERE m.role='assistant' AND m.endpoint IS NOT NULL AND m.created_at >= DATE_FORMAT(NOW(), '%Y-%m-01') GROUP BY m.endpoint, w.model") as $r) {
+                WHERE m.role='assistant' AND m.endpoint IS NOT NULL AND m.created_at >= DATE_FORMAT(NOW(), '%Y-%m-01') GROUP BY m.endpoint, COALESCE(m.model, w.model)") as $r) {
         $pr = price_for($r['endpoint'], $r['model']);
         $monthCost[$r['endpoint']] = ($monthCost[$r['endpoint']] ?? 0.0) + ($pr ? $r['t_in'] * $pr['in'] + $r['t_out'] * $pr['out'] : 0.0);
     }
@@ -105,7 +116,7 @@ function stats_page(?int $workshopId): string
             $sum[$k] += $e[$k];
         }
         $avg = $e['ok'] > 0 ? round($e['secs'] / $e['ok'], 1) . ' s' : '–';
-        $rows .= '<tr><td>' . e($n) . '</td><td>' . num($e['requests']) . '</td><td>' . num($e['ok']) . '</td><td>' . ($e['failed'] ? '<span class="error">' . num($e['failed']) . '</span>' : '0')
+        $rows .= '<tr><td>' . e($n) . (isset($configured[$n]) ? '<br><small>' . e(endpoint_label($configured[$n])) . '</small>' : '') . '</td><td>' . num($e['requests']) . '</td><td>' . num($e['ok']) . '</td><td>' . ($e['failed'] ? '<span class="error">' . num($e['failed']) . '</span>' : '0')
             . '</td><td>' . num($e['t_in']) . '</td><td>' . num($e['t_out']) . '</td><td>' . num($e['t_in'] + $e['t_out']) . '</td><td>' . $avg . '</td><td>' . num($e['cut']) . '</td>'
             . '<td>' . money($e['cost']) . ($e['unpriced'] ? '<br><small>ohne Preis: ' . num($e['unpriced']) . ' Tokens</small>' : '') . '</td></tr>';
         $budget = $configured[$n]['credit'] ?? null;
@@ -129,7 +140,7 @@ function stats_page(?int $workshopId): string
         }
     }
     if ($used !== '') {
-        $out .= '<details><summary>Verwendete Preise (USD je 1 Mio. Tokens, Eingabe / Ausgabe, aus der API umgerechnet)</summary><table><tr><th>Zugang</th><th>Modell</th><th>Preis</th></tr>' . $used . '</table></details>';
+        $out .= '<details><summary>Verwendete Preise (USD je 1 Mio. Tokens, Eingabe / Ausgabe; Uni-API aus der Modellliste, OpenAI/Azure aus config.php)</summary><table><tr><th>Zugang</th><th>Modell</th><th>Preis</th></tr>' . $used . '</table></details>';
     }
     if ($credit !== '') {
         $out .= '<h2>Guthaben im laufenden Monat (Schätzung)</h2><p><small>Monatsguthaben aus <code>config.php</code>, gezählt ab dem 1. des Monats ' . e($monthStart) . ', danach wieder voll.</small></p><table><tr><th>Zugang</th><th>Guthaben pro Monat</th><th>Verbraucht seit 1.</th><th>Rest</th></tr>' . $credit . '</table>';
@@ -149,7 +160,7 @@ function stats_page(?int $workshopId): string
     }
 
     if (!$workshopId) { // je Workshop und Zugang
-        $per = q("SELECT w.id, w.title, w.model, m.endpoint, $agg $base GROUP BY w.id, w.title, w.model, m.endpoint ORDER BY w.id DESC, m.endpoint")->fetchAll();
+        $per = q("SELECT w.id, w.title, COALESCE(m.model, w.model) AS model, m.endpoint, $agg $base GROUP BY w.id, w.title, COALESCE(m.model, w.model), m.endpoint ORDER BY w.id DESC, m.endpoint")->fetchAll();
         if ($per) {
             $out .= '<h2>Je Workshop</h2><table><tr><th>Workshop</th><th>Zugang</th><th>Anfragen</th><th>Fehler</th><th>Tokens Eingabe</th><th>Tokens Ausgabe</th><th>Kosten (geschätzt)</th></tr>';
             foreach ($per as $r) {
