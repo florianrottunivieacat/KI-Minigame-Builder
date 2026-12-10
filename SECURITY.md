@@ -2,7 +2,7 @@
 
 ## Schwachstellen melden
 Bitte meldet Sicherheitslücken **nicht öffentlich** als Issue, sondern vertraulich an die Betreuer des Projekts
-(Kontaktadresse bitte hier eintragen: `security@example.org`). Wir antworten in der Regel innerhalb weniger Tage.
+(florian.rott@univie.ac.at). Wir antworten in der Regel innerhalb weniger Tage.
 Bitte nennt Version, Schritte zum Nachstellen und mögliche Auswirkungen.
 
 ## Hinweise für Betreiber
